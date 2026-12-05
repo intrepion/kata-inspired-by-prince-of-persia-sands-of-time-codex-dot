@@ -28,7 +28,7 @@ test("the original adventure retains its own save, draws frames and can restart 
   vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(
     () => paint as never,
   );
-  vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+  const visibility = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
   vi.stubGlobal("requestAnimationFrame", (next: FrameRequestCallback) => {
     frame = next;
     return 1;
@@ -64,12 +64,27 @@ test("the original adventure retains its own save, draws frames and can restart 
     },
   );
   try {
-    await import("../src/legacy");
+    window.history.replaceState(null, "", "/?legacy=1");
+    // @ts-expect-error The entry script intentionally exports nothing.
+    await import("../src/main");
+    await vi.waitFor(() => expect(element<HTMLButtonElement>("start").onclick).toBeTypeOf("function"));
     const canvas = element<HTMLCanvasElement>("game");
     const key = (code: string, type = "keydown") =>
       canvas.dispatchEvent(
         new KeyboardEvent(type, { code, bubbles: true, cancelable: true }),
       );
+    const held = document.querySelector<HTMLButtonElement>(
+      '[data-hold="right"]',
+    )!;
+    const pointer = (type: string) => {
+      const event = new MouseEvent(type, { bubbles: true, cancelable: true });
+      Object.defineProperty(event, "pointerId", { value: 3 });
+      return held.dispatchEvent(event);
+    };
+    held.setPointerCapture = vi.fn();
+    expect(key("ArrowRight")).toBe(true);
+    expect(pointer("pointerdown")).toBe(false);
+    expect(held.classList.contains("held")).toBe(false);
     click("start");
     await vi.waitFor(() =>
       expect(element("mute").textContent).toBe("Sound on"),
@@ -86,12 +101,26 @@ test("the original adventure retains its own save, draws frames and can restart 
     expect(element("journal").textContent).not.toBe(first);
     key("ArrowRight", "keyup");
     key("Space", "keyup");
-    window.dispatchEvent(new Event("blur"));
+    expect(pointer("pointerdown")).toBe(false);
+    expect(held.setPointerCapture).toHaveBeenCalledWith(3);
+    expect(held.classList.contains("held")).toBe(true);
+    pointer("lostpointercapture");
+    expect(held.classList.contains("held")).toBe(false);
+
+    visibility.mockReturnValue(true);
+    document.dispatchEvent(new Event("visibilitychange"));
     expect(element("pause-overlay").hidden).toBe(false);
     const paused = element("journal").textContent;
     frame?.((time += 100));
     expect(element("journal").textContent).toBe(paused);
+    expect(pointer("pointerdown")).toBe(false);
+    expect(held.classList.contains("held")).toBe(false);
+    visibility.mockReturnValue(false);
     click("resume");
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(element("pause-overlay").hidden).toBe(true);
+    expect(key("KeyT")).toBe(true);
+    expect(document.activeElement).toBe(canvas);
     expect(element("pause-overlay").hidden).toBe(true);
     key("KeyP");
     click("reset");
@@ -99,7 +128,11 @@ test("the original adventure retains its own save, draws frames and can restart 
     click("cancel-new");
     expect(element("confirm-reset").hidden).toBe(true);
     click("reset");
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new DOMException("Full", "QuotaExceededError");
+    });
     click("confirm-new");
+    expect(element("save-status").textContent).toContain("Storage unavailable");
     expect(element("pause-overlay").hidden).toBe(true);
     expect(localStorage.getItem("last-meridian-courtyard-v1")).toBe(
       "courtyard-must-remain",
