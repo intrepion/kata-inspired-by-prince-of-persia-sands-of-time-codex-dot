@@ -80,3 +80,38 @@ describe('Puzzle, anchors and campaign',()=>{
  });
  it.each(['no','null','{}','{"version":2,"room":0,"anchor":false,"won":false}','{"version":1,"room":-1,"anchor":false,"won":false}','{"version":1,"room":1.5,"anchor":false,"won":false}','{"version":1,"room":0,"anchor":"yes","won":false}','{"version":1,"room":0,"anchor":false,"won":true}'])('rejects malformed or incompatible save %s',raw=>{const e=new Engine();expect(e.restore(raw)).toBe(false);expect(e.world.room).toBe(0);});
 });
+
+it('legacy sentinel windup, guard fatigue, damage and recovery obey timing',()=>{
+ for(const [index,damage] of [[2,1],[3,2]]){
+  const e=room(index),p=e.world.player, foe=e.world.enemies[0];
+  Object.assign(p,{x:foe.x-40,y:foe.y,face:1});
+  if(index===2)e.world.gate=240;
+  e.step(emptyInput);expect(foe.timer).toBe(index===3?40:50);
+  foe.timer=1;e.step(emptyInput);expect(p.hp).toBe(5-damage);expect(foe.phase).toBe('strike');
+  foe.timer=1;e.step(emptyInput);expect(foe.phase).toBe('recover');
+  foe.timer=1;e.step(emptyInput);expect(foe.phase).toBe('patrol');
+  Object.assign(p,{x:foe.x-40,y:foe.y,guard:20,face:1});
+  Object.assign(foe,{phase:'windup',timer:1});
+  const hp=p.hp;e.step({...emptyInput,guard:true});
+  expect(p.hp).toBe(hp);expect(e.world.message).toMatch(/Guard held/);
+  Object.assign(foe,{phase:'windup',timer:1});e.step(emptyInput);expect(p.hp).toBe(hp);
+  p.x=75;Object.assign(foe,{phase:'windup',timer:1});e.step(emptyInput);expect(p.hp).toBe(hp);
+ }
+});
+it('the upper platform stops ascent, and falling outside the hazard triggers recovery',()=>{
+ const e=room(1),p=e.world.player;
+ Object.assign(p,{x:660,y:215,vy:-5,ground:false});
+ e.step(emptyInput);expect(p.y).toBe(213);expect(p.vy).toBe(0);
+ const falls=new Engine(), runner=falls.world.player;
+ Object.assign(runner,{x:390,y:568,vy:10,ground:false});
+ falls.step(emptyInput);expect(falls.world.dead).toBe(true);
+ const tick=falls.world.tick;falls.step({...emptyInput,right:true});expect(falls.world.tick).toBe(tick);
+ falls.step({...emptyInput,rewind:true});expect(falls.world.dead).toBe(false);
+});
+it('the last hit clears the way and interacting away from an exit cannot leave the room',()=>{
+ const e=room(3),p=e.world.player, foe=e.world.enemies[0];
+ Object.assign(p,{x:foe.x-45,y:foe.y,face:1});
+ foe.hp=1;e.step({...emptyInput,attack:true});
+ expect(e.world.message).toMatch(/falls silent/);expect(foe.hp).toBe(0);
+ e.step({...emptyInput,interact:true});expect(e.world.won).toBe(false);
+});

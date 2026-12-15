@@ -16,6 +16,14 @@ test("courtyard controls release on blur, resume cleanly, and never replace the 
   localStorage.setItem(SAVE_KEY, new Courtyard().readSave());
   localStorage.setItem("other-adventure", "retained");
   let frame: FrameRequestCallback | undefined;
+  let live: Courtyard | undefined;
+  const engineStep=Courtyard.prototype.step;
+  vi.spyOn(Courtyard.prototype,'step').mockImplementation(function(this:Courtyard,input){live=this;engineStep.call(this,input);});
+  vi.stubGlobal("AudioContext",class{
+   currentTime=0;state="running";destination={};resume(){return Promise.resolve();}
+   createOscillator(){return {frequency:{setValueAtTime(){}},connect(){},start(){},stop(){}};}
+   createGain(){return {gain:{setValueAtTime(){},linearRampToValueAtTime(){},exponentialRampToValueAtTime(){}},connect(){}};}
+  });
   const draw = vi.fn();
   const paint = new Proxy(
     {
@@ -144,6 +152,52 @@ test("courtyard controls release on blur, resume cleanly, and never replace the 
     expect(touch.classList.contains("court-held")).toBe(false);
     pointer("pointercancel");
     expect(element("court-modal").hidden).toBe(false);
+    click("court-resume");
+    await vi.waitFor(async()=>{if(element("court-sound").textContent==="Sound off")click("court-sound");await Promise.resolve();expect(element("court-sound").textContent).toBe("Sound on");});
+    click("court-sound");await vi.waitFor(()=>expect(element("court-sound").textContent).toBe("Sound off"));
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(element("court-modal").hidden).toBe(true);
+    keyboard("keydown",true);
+    press("KeyQ","keydown",true);
+    expect(element("court-view").getAttribute("aria-pressed")).toBe("true");
+    touch.dispatchEvent(new KeyboardEvent("keydown",{code:"KeyZ",bubbles:true}));
+    touch.dispatchEvent(new KeyboardEvent("keyup",{code:"KeyZ",bubbles:true}));
+    mouse("pointermove",0);
+    mouse("pointerdown",2);mouse("pointerup",2);
+    press("Space");advance(1);press("Space","keyup");
+    press("KeyX");advance(1);press("KeyX","keyup");
+
+    expect(live).toBeDefined();
+    const route=live!;
+    route.world.wallrunDone=true;advance(1);
+    expect(element("court-goal").textContent).toMatch(/Climb the gallery/);
+    route.world.ledgeDone=true;advance(1);
+    expect(element("court-goal").textContent).toMatch(/Swing across/);
+    route.world.poleDone=true;advance(1);
+    expect(element("court-goal").textContent).toMatch(/Retrieve sand 0/);
+    Object.assign(route.world.player,{x:0,y:3.2,z:21.5,vx:0,vy:0,vz:0,motion:"ground"});
+    press("KeyE");advance(1);press("KeyE","keyup");
+    expect(JSON.parse(localStorage.getItem(SAVE_KEY)!).anchor).toBe("gallery");
+    advance(8);
+    press("KeyR");advance(1);
+    expect(element("court-rewind").textContent).toMatch(/REWINDING/);
+    press("KeyR","keyup");
+    route.tanks=0;
+    Object.assign(route.world.player,{x:0,y:3.2,z:31.7,hurt:0,hp:1,motion:"ground"});
+    route.world.player.x=route.bladeX;advance(1);
+    expect(element("court-death").hidden).toBe(false);
+    expect(element("court-death-copy").textContent).toMatch(/No rewind tank/);
+    click("court-pause");expect(element("court-death").hidden).toBe(true);
+    click("court-restart");expect(route.world.dead).toBe(false);
+    route.world.poleDone=true;route.world.enemies.forEach(foe=>foe.phase="sand");advance(1);
+    expect(element("court-goal").textContent).toMatch(/Ring the bell/);
+    vi.spyOn(Storage.prototype,"setItem").mockImplementation(()=>{throw new DOMException("Full","QuotaExceededError");});
+    Object.assign(route.world.player,{x:0,y:3.2,z:41,vx:0,vy:0,vz:0,motion:"ground"});
+    press("KeyE");advance(1);press("KeyE","keyup");
+    expect(route.world.won).toBe(true);
+    expect(element("court-goal").textContent).toBe("DAWN RETURNED");
+    advance(1);
+    expect(element("court-save").textContent).toMatch(/storage unavailable/i);
   } finally {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();

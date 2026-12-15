@@ -178,3 +178,67 @@ it('directs retrieval toward movement rather than a closer downed foe behind the
  hold(game,1,{forward:1,dagger:true});expect(ahead.phase).toBe('sand');expect(behind.phase).toBe('down');
  hold(game,1,{dagger:true});expect(behind.phase).toBe('sand');expect(game.finished).toBe(2);
 });
+
+it("courtyard terrain catches or refuses the lip, and ledge drop does not grant a milestone",()=>{
+ const atLip=(y:number,x=0,motion:"air"|"ground"="air")=>{
+  const c=new Courtyard();
+  Object.assign(c.world.player,{x,y,z:19.99,vz:5,motion});
+  c.step({...idle,forward:1});return c;
+ };
+ const caught=atLip(2.2);
+ expect(caught.world.player.motion).toBe("ledge");
+ expect(caught.world.ledgeDone).toBe(false);
+ caught.step(idle);expect(caught.world.player.motion).toBe("ledge");
+ caught.step({...idle,forward:-1});expect(caught.world.player.motion).toBe("air");
+ expect(caught.world.player.z).toBeLessThan(19.7);
+ expect(atLip(1.4).world.player.motion).toBe("air");
+ expect(atLip(0,0,"ground").world.player.z).toBe(19.7);
+ expect(atLip(2.2,-3.1).world.player.z).toBeGreaterThan(20);
+ expect(atLip(2.2,4.1).world.player.z).toBeGreaterThan(20);
+});
+
+it("wall rise releases safely and the side wall and unopened bell gate stay solid",()=>{
+ const c=new Courtyard(),p=c.world.player;
+ Object.assign(p,{motion:"wallrise",x:0,y:1,z:19.8,actionTime:.64});
+ c.step({...idle,special:true,forward:1});
+ expect(p.motion).toBe("air");expect(p.vy).toBe(0);
+ Object.assign(p,{motion:"air",x:3.4,y:1,z:10,vx:0,vy:0,vz:0});
+ c.step(idle);expect(p.x).toBe(3.2);
+ Object.assign(p,{motion:"ground",x:0,y:3.2,z:39,vx:0,vy:0,vz:0});
+ c.step({...idle,forward:1});expect(p.z).toBe(39);
+});
+
+it("the moving blade respects invulnerability and the lethal frame can be rewound",()=>{
+ const c=new Courtyard(),p=c.world.player;
+ Object.assign(p,{x:0,y:3.2,z:31.7,hp:2,motion:"ground"});
+ c.step(idle);expect(p.hp).toBe(1);
+ c.step(idle);expect(p.hp).toBe(1);
+ p.hurt=0;c.step(idle);expect(c.world.dead).toBe(true);expect(p.hp).toBe(0);
+ const tick=c.world.tick;c.step(idle);expect(c.world.tick).toBe(tick);
+ c.step({...idle,rewind:true});expect(c.world.dead).toBe(false);
+});
+
+it("courtyard history drops its oldest step and cannot start rewinding with no sand",()=>{
+ const c=new Courtyard();
+ for(let i=0;i<602;i++)c.step(idle);
+ expect(c.history).toHaveLength(600);expect(c.history[0].tick).toBe(2);
+ c.tanks=0;const tick=c.world.tick;
+ c.step({...idle,rewind:true});expect(c.world.tick).toBe(tick);expect(c.rewinding).toBe(false);
+ c.step(idle);expect(c.world.tick).toBe(tick+1);
+ c.paused=true;c.step({...idle,forward:1});expect(c.world.tick).toBe(tick+1);
+});
+
+it('missed windup yields recovery, distant foes wait, and the vault ends grounded',()=>{
+ const c=new Courtyard();
+ const p=c.world.player, [near,far]=c.world.enemies;
+ Object.assign(p,{x:0,y:3.2,z:31,motion:'ground'});
+ Object.assign(near,{x:-4,y:3.2,z:38,phase:'windup',timer:.01});
+ Object.assign(far,{x:12,y:3.2,z:41,phase:'approach',timer:0});
+ c.step(idle);
+ expect(near.phase).toBe('recover');expect(p.hp).toBe(5);expect(far.x).toBe(12);
+ near.timer=.01;c.step(idle);expect(near.phase).toBe('approach');
+ Object.assign(near,{x:0,y:3.2,z:32,phase:'approach'});
+ c.step({...idle,jump:true,forward:1});expect(p.motion).toBe('vault');
+ hold(c,37);
+ expect(p.motion).toBe('ground');expect(p.y).toBe(3.2);
+});
